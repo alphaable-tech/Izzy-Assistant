@@ -17,8 +17,32 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      
+- name: Locate Android SDK tools
+  run: |
+    SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+    if [ -z "$SDKMANAGER" ]; then
+      echo "sdkmanager not found"
+      exit 1
+    fi
+    echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+    echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+- name: Install Android packages
+  run: |
+    yes | "$SDKMANAGER" --licenses
+    "$SDKMANAGER" --install \
+      "platform-tools" \
+      "platforms;android-35" \
+      "build-tools;35.0.0" \
+      "ndk;27.3.13750724"
+
+- name: Configure Android paths
+  run: |
+    echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+    echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+    
+      
 
       - name: Install Android packages
         run: |
