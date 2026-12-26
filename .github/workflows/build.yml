@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -44,7 +44,10 @@ jobs:
             unzip \
             build-essential \
             autoconf \
+            automake \
             libtool \
+            libtool-bin \
+            libltdl-dev \
             pkg-config \
             zlib1g-dev \
             libncurses5-dev \
@@ -54,46 +57,34 @@ jobs:
             libffi-dev \
             libssl-dev
 
+      - name: Verify native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          command -v autoreconf
+          command -v aclocal
+          command -v libtoolize
+
+          echo "Native build dependencies installed."
+
       - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          if [ -z "${ANDROID_HOME:-}" ]; then
-            echo "ERROR: ANDROID_HOME is missing."
-            exit 1
-          fi
-
-          if [ ! -d "$ANDROID_HOME" ]; then
-            echo "ERROR: Android SDK directory does not exist."
-            exit 1
-          fi
+          test -d "$ANDROID_HOME"
 
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f \
-            -name sdkmanager \
-            -print \
-            -quit 2>/dev/null || true)"
+            -type f -name sdkmanager -print -quit)"
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: Android sdkmanager was not found."
-            exit 1
-          fi
+          test -n "$SDKMANAGER"
+          test -x "$SDKMANAGER"
 
-          if [ ! -x "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager is not executable."
-            exit 1
-          fi
-
-          echo "Found SDK manager: $SDKMANAGER"
-
-          # Create the legacy SDK manager path Buildozer expects.
           mkdir -p "$ANDROID_HOME/tools/bin"
 
           ln -sfn "$SDKMANAGER" \
             "$ANDROID_HOME/tools/bin/sdkmanager"
-
-          # Do not chmod the SDK manager symlink.
 
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
@@ -102,30 +93,25 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-          # Accept Android SDK licences.
           set +o pipefail
           yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
-            --licenses
+            --sdk_root="$ANDROID_HOME" --licenses
           set -o pipefail
 
-          # Install the required Android SDK components.
           "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-          echo "Android SDK configuration completed."
+          echo "Android SDK configured."
 
       - name: Verify Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          SDKMANAGER="$ANDROID_HOME/tools/bin/sdkmanager"
-
-          test -x "$SDKMANAGER"
+          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
           test -d "$ANDROID_HOME/platforms/android-35"
           test -d "$ANDROID_HOME/build-tools/35.0.0"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
@@ -147,7 +133,7 @@ jobs:
 
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Connect Android SDK to Buildozer
+      - name: Connect SDK to Buildozer
         shell: bash
         run: |
           set -euo pipefail
@@ -165,7 +151,7 @@ jobs:
           test -x "$SDK_LINK/tools/bin/sdkmanager"
           test -x "$SDK_LINK/build-tools/35.0.0/aidl"
 
-          echo "Buildozer Android SDK connection passed."
+          echo "Buildozer SDK connection passed."
 
       - name: Build Izzy APK
         shell: bash
@@ -178,7 +164,7 @@ jobs:
 
           buildozer -v android debug
 
-      - name: Upload Izzy APK
+      - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
