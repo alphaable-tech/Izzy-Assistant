@@ -24,45 +24,24 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-
           sudo apt-get install -y \
-            git \
-            zip \
-            unzip \
+            git zip unzip \
             openjdk-17-jdk \
-            build-essential \
-            autoconf \
-            libtool \
-            pkg-config \
-            zlib1g-dev \
-            libncurses5-dev \
-            libncursesw5-dev \
-            libtinfo6 \
-            cmake \
-            libffi-dev \
-            libssl-dev
+            build-essential autoconf libtool \
+            pkg-config zlib1g-dev \
+            libncurses5-dev libncursesw5-dev libtinfo6 \
+            cmake libffi-dev libssl-dev
 
       - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          if [[ -z "${ANDROID_HOME:-}" || ! -d "$ANDROID_HOME" ]]; then
-            echo "ERROR: Android SDK directory not found."
-            exit 1
-          fi
+          test -d "$ANDROID_HOME"
 
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+            -type f -name sdkmanager -print -quit)"
 
-          if [[ -z "$SDKMANAGER" ]]; then
-            echo "ERROR: sdkmanager was not found."
-            exit 1
-          fi
-
-          echo "Using SDK manager: $SDKMANAGER"
-
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
@@ -70,15 +49,11 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-          # Accept licences without failing when 'yes' receives SIGPIPE.
           set +o pipefail
-          yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
           set -o pipefail
 
-          # Install the Android packages needed by Buildozer.
-          "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
@@ -89,31 +64,46 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROIDSDK=$ANDROIDSDK"
-          echo "ANDROIDNDK=$ANDROIDNDK"
-
-          test -d "$ANDROID_HOME/platform-tools"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
           test -d "$ANDROID_HOME/platforms/android-35"
-          test -d "$ANDROID_HOME/build-tools/35.0.0"
           test -d "$ANDROID_HOME/ndk/27.3.13750724"
 
-          echo "Android SDK verification successful."
+          echo "Android SDK and AIDL are ready."
 
       - name: Install Buildozer
         run: |
           python -m pip install --upgrade pip setuptools wheel
-
           python -m pip install --user \
             buildozer \
             "Cython==0.29.36"
 
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Connect SDK to Buildozer
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$HOME/.buildozer/android/platform"
+
+          SDK_LINK="$HOME/.buildozer/android/platform/android-sdk"
+
+          if [ -e "$SDK_LINK" ] || [ -L "$SDK_LINK" ]; then
+            rm -rf "$SDK_LINK"
+          fi
+
+          ln -s "$ANDROID_HOME" "$SDK_LINK"
+
+          test -x "$SDK_LINK/build-tools/35.0.0/aidl"
+
+          echo "Buildozer SDK connection successful."
+          ls -l "$SDK_LINK"
+
       - name: Build Izzy APK
         shell: bash
         run: |
           set -euo pipefail
+
           "$HOME/.local/bin/buildozer" -v android debug
 
       - name: Upload Izzy APK
