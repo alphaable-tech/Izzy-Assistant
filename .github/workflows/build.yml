@@ -20,10 +20,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Setup Python 3.14
+      - name: Setup Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.11"
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -74,7 +74,7 @@ jobs:
 
           set +o pipefail
           yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses
+            --sdk_root="$ANDROID_HOME" --licenses || true
           set -o pipefail
 
           "$SDKMANAGER" \
@@ -138,20 +138,27 @@ jobs:
 
           test -f "$RECIPE"
 
-          COUNT="$(grep -Fc \
-            -- '-Dloaders=svg,png,jpg,ttf,webp' \
-            "$RECIPE" || true)"
+          python - "$RECIPE" <<'PY'
+          import pathlib
+          import sys
 
-          if [ "$COUNT" -ne 1 ]; then
-            echo "ERROR: Expected ThorVG setting not found exactly once."
-            exit 1
-          fi
+          recipe = pathlib.Path(sys.argv[1])
+          content = recipe.read_text()
 
-          sed -i \
-            's/-Dloaders=svg,png,jpg,ttf,webp/-Dloaders=svg,jpg,ttf,webp/' \
-            "$RECIPE"
+          old = "-Dloaders=svg,png,jpg,ttf,webp"
+          new = "-Dloaders=svg,ttf,webp"
 
-          grep -F -- '-Dloaders=svg,jpg,ttf,webp' "$RECIPE"
+          if content.count(old) != 1:
+              raise SystemExit(
+                  "ERROR: ThorVG loader setting was not found exactly once."
+              )
+
+          recipe.write_text(content.replace(old, new, 1))
+
+          print("ThorVG PNG and JPEG loaders disabled.")
+          PY
+
+          grep -F -- '-Dloaders=svg,ttf,webp' "$RECIPE"
 
           echo "Python-for-Android preparation passed."
 
