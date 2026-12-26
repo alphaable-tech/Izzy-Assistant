@@ -32,7 +32,6 @@ android.archs = arm64-v8a, armeabi-v7a
 
 android.skip_update = True
 
-# Use the separately prepared and patched P4A source.
 p4a.source_dir = /home/runner/python-for-android-izzy
 
 [buildozer]
