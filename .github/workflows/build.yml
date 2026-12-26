@@ -91,13 +91,11 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-          # Accept Android SDK licences.
           set +o pipefail
           yes | "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" --licenses
           set -o pipefail
 
-          # Install API 36, Build Tools 36 and NDK 29.
           "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
@@ -105,7 +103,7 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;29.0.14206865"
 
-          echo "Android SDK installation completed."
+          echo "Android SDK configured."
 
       - name: Verify Android SDK
         shell: bash
@@ -121,7 +119,7 @@ jobs:
 
           echo "Android SDK verification passed."
 
-      - name: Install Buildozer development version
+      - name: Install Buildozer
         shell: bash
         run: |
           set -euo pipefail
@@ -137,6 +135,56 @@ jobs:
             "Cython==0.29.34"
 
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare pinned Python for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          P4A_DIR="$HOME/python-for-android-izzy"
+
+          P4A_COMMIT="bb42398b3eb7cf4d8c156b0612d98dd46e76e43b"
+
+          rm -rf "$P4A_DIR"
+
+          git init "$P4A_DIR"
+
+          git -C "$P4A_DIR" remote add origin \
+            https://github.com/kivy/python-for-android.git
+
+          git -C "$P4A_DIR" fetch --depth 1 origin "$P4A_COMMIT"
+
+          git -C "$P4A_DIR" checkout --detach FETCH_HEAD
+
+          RECIPE="$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py"
+
+          test -f "$RECIPE"
+
+          # Disable only ThorVG's optional PNG loader.
+          python - "$RECIPE" <<'PY'
+import pathlib
+import sys
+
+recipe = pathlib.Path(sys.argv[1])
+content = recipe.read_text()
+
+old = '        "-Dloaders=svg,png,jpg,ttf,webp",'
+new = '        "-Dloaders=svg,jpg,ttf,webp",'
+
+if content.count(old) != 1:
+    raise SystemExit(
+        "ERROR: Expected ThorVG loader setting was not found exactly once."
+    )
+
+recipe.write_text(content.replace(old, new, 1))
+
+print("ThorVG PNG loader disabled successfully.")
+PY
+
+          grep -F -- \
+            '"-Dloaders=svg,jpg,ttf,webp",' "$RECIPE"
+
+          echo "Pinned Python-for-Android source prepared."
 
       - name: Connect SDK to Buildozer
         shell: bash
@@ -168,8 +216,10 @@ jobs:
           python --version
           buildozer --version
 
+          test -f "$HOME/python-for-android-izzy/setup.py"
+
           grep -E \
-            '^(p4a.branch|android.api|android.ndk|android.minapi)' \
+            '^(p4a.source_dir|android.api|android.ndk|android.minapi)' \
             buildozer.spec
 
       - name: Build Izzy APK
