@@ -42,6 +42,17 @@ jobs:
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
             -type f -name sdkmanager -print -quit)"
 
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          # Create the legacy path expected by Buildozer.
+          mkdir -p "$ANDROID_HOME/tools/bin"
+          ln -sf "$SDKMANAGER" \
+            "$ANDROID_HOME/tools/bin/sdkmanager"
+          chmod +x "$ANDROID_HOME/tools/bin/sdkmanager"
+
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
@@ -50,7 +61,8 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
           set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses
           set -o pipefail
 
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
@@ -59,16 +71,21 @@ jobs:
             "build-tools;35.0.0" \
             "ndk;27.3.13750724"
 
+          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
+
+          echo "Legacy sdkmanager path created successfully."
+
       - name: Verify Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
+          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
           test -d "$ANDROID_HOME/platforms/android-35"
           test -d "$ANDROID_HOME/ndk/27.3.13750724"
 
-          echo "Android SDK and AIDL are ready."
+          echo "Android SDK verification successful."
 
       - name: Install Buildozer
         run: |
@@ -94,16 +111,15 @@ jobs:
 
           ln -s "$ANDROID_HOME" "$SDK_LINK"
 
+          test -x "$SDK_LINK/tools/bin/sdkmanager"
           test -x "$SDK_LINK/build-tools/35.0.0/aidl"
 
           echo "Buildozer SDK connection successful."
-          ls -l "$SDK_LINK"
 
       - name: Build Izzy APK
         shell: bash
         run: |
           set -euo pipefail
-
           "$HOME/.local/bin/buildozer" -v android debug
 
       - name: Upload Izzy APK
