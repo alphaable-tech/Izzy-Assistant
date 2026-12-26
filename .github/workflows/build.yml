@@ -7,10 +7,14 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build Izzy Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - name: Checkout repository
@@ -21,82 +25,129 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install system dependencies
+        shell: bash
         run: |
+          set -euo pipefail
+
           sudo apt-get update
+
           sudo apt-get install -y \
-            git zip unzip \
-            openjdk-17-jdk \
-            build-essential autoconf libtool \
-            pkg-config zlib1g-dev \
-            libncurses5-dev libncursesw5-dev libtinfo6 \
-            cmake libffi-dev libssl-dev
+            git \
+            zip \
+            unzip \
+            build-essential \
+            autoconf \
+            libtool \
+            pkg-config \
+            zlib1g-dev \
+            libncurses5-dev \
+            libncursesw5-dev \
+            libtinfo6 \
+            cmake \
+            libffi-dev \
+            libssl-dev
 
       - name: Configure Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          test -d "$ANDROID_HOME"
-
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager -print -quit)"
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "ERROR: ANDROID_HOME is missing."
             exit 1
           fi
 
-          # Create the legacy path expected by Buildozer.
-          mkdir -p "$ANDROID_HOME/tools/bin"
-          ln -sf "$SDKMANAGER" \
-            "$ANDROID_HOME/tools/bin/sdkmanager"
-          chmod +x "$ANDROID_HOME/tools/bin/sdkmanager"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "ERROR: Android SDK directory does not exist."
+            exit 1
+          fi
 
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f \
+            -name sdkmanager \
+            -print \
+            -quit 2>/dev/null || true)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: Android sdkmanager was not found."
+            exit 1
+          fi
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager is not executable."
+            exit 1
+          fi
+
+          echo "Found SDK manager: $SDKMANAGER"
+
+          # Create the legacy SDK manager path Buildozer expects.
+          mkdir -p "$ANDROID_HOME/tools/bin"
+
+          ln -sfn "$SDKMANAGER" \
+            "$ANDROID_HOME/tools/bin/sdkmanager"
+
+          # Do not chmod the SDK manager symlink.
+
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
 
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
+          # Accept Android SDK licences.
           set +o pipefail
           yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses
+            --sdk_root="$ANDROID_HOME" \
+            --licenses
           set -o pipefail
 
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          # Install the required Android SDK components.
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.3.13750724"
+            "build-tools;35.0.0"
 
-          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
-
-          echo "Legacy sdkmanager path created successfully."
+          echo "Android SDK configuration completed."
 
       - name: Verify Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          test -x "$ANDROID_HOME/tools/bin/sdkmanager"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -d "$ANDROID_HOME/ndk/27.3.13750724"
+          SDKMANAGER="$ANDROID_HOME/tools/bin/sdkmanager"
 
-          echo "Android SDK verification successful."
+          test -x "$SDKMANAGER"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
+          test -d "$ANDROID_HOME/platform-tools"
+
+          echo "Android SDK verification passed."
 
       - name: Install Buildozer
+        shell: bash
         run: |
-          python -m pip install --upgrade pip setuptools wheel
+          set -euo pipefail
+
+          python -m pip install --upgrade \
+            pip setuptools wheel
+
           python -m pip install --user \
-            buildozer \
-            "Cython==0.29.36"
+            buildozer==1.6.0 \
+            Cython==0.29.36
 
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Connect SDK to Buildozer
+      - name: Connect Android SDK to Buildozer
         shell: bash
         run: |
           set -euo pipefail
@@ -114,15 +165,21 @@ jobs:
           test -x "$SDK_LINK/tools/bin/sdkmanager"
           test -x "$SDK_LINK/build-tools/35.0.0/aidl"
 
-          echo "Buildozer SDK connection successful."
+          echo "Buildozer Android SDK connection passed."
 
       - name: Build Izzy APK
         shell: bash
         run: |
           set -euo pipefail
-          "$HOME/.local/bin/buildozer" -v android debug
+
+          java -version
+          python --version
+          buildozer --version
+
+          buildozer -v android debug
 
       - name: Upload Izzy APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: izzy-debug-apk
