@@ -1,10 +1,10 @@
-
 name: Build Izzy APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 jobs:
   build:
@@ -12,55 +12,102 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      # 1. Download repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      # 2. Install Python
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
+      # 3. Install Java and Linux dependencies
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk \
-            build-essential autoconf libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev \
-            libtinfo6 cmake libffi-dev libssl-dev
 
-      - name: Install Android SDK
+          sudo apt-get install -y \
+            git \
+            zip \
+            unzip \
+            openjdk-17-jdk \
+            build-essential \
+            autoconf \
+            libtool \
+            pkg-config \
+            zlib1g-dev \
+            libncurses5-dev \
+            libncursesw5-dev \
+            libtinfo6 \
+            cmake \
+            libffi-dev \
+            libssl-dev
+
+      # 4. Configure Android SDK
+      - name: Configure Android SDK
         shell: bash
         run: |
-          set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          set -e
+
+          echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
+            echo "ERROR: Android SDK manager not found"
             exit 1
           fi
 
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          echo "Using SDK manager: $SDKMANAGER"
 
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "ndk;27.3.13750724"
 
-          echo "ANDROIDSDK=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      # 5. Verify Android SDK
+      - name: Verify Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROIDSDK=$ANDROID_HOME"
+          echo "ANDROIDNDK=$ANDROID_HOME/ndk/27.3.13750724"
 
+          test -d "$ANDROID_HOME/platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          test -d "$ANDROID_HOME/ndk/27.3.13750724"
+
+          echo "Android SDK verification successful"
+
+      # 6. Install Buildozer
       - name: Install Buildozer
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install --user buildozer cython==0.29.36
+          python -m pip install --upgrade pip setuptools wheel
 
-      - name: Build APK
-        run: ~/.local/bin/buildozer -v android debug
+          python -m pip install --user \
+            buildozer \
+            cython==0.29.36
 
-      - name: Upload APK
+      # 7. Build Izzy APK
+      - name: Build Izzy APK
+        run: |
+          ~/.local/bin/buildozer -v android debug
+
+      # 8. Upload APK
+      - name: Upload Izzy APK
         uses: actions/upload-artifact@v4
         with:
-          name: izzy-debug-apk
+          name: Izzy-Android-APK
           path: bin/*.apk
           if-no-files-found: error
+          retention-days: 14
