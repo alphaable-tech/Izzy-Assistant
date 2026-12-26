@@ -39,32 +39,13 @@ jobs:
           sudo apt-get update
 
           sudo apt-get install -y \
-            ant \
-            autoconf \
-            automake \
-            autopoint \
-            ccache \
-            cmake \
-            build-essential \
-            gettext \
-            git \
-            lbzip2 \
-            libffi-dev \
-            libltdl-dev \
-            libtool \
-            libtool-bin \
-            libssl-dev \
-            libncurses5-dev \
-            libncursesw5-dev \
-            libtinfo6 \
-            pkg-config \
-            patch \
-            python3-dev \
-            python3-venv \
-            unzip \
-            wget \
-            zip \
-            zlib1g-dev
+            ant autoconf automake autopoint \
+            ccache cmake build-essential gettext \
+            git lbzip2 libffi-dev libltdl-dev \
+            libtool libtool-bin libssl-dev \
+            libncurses5-dev libncursesw5-dev libtinfo6 \
+            pkg-config patch python3-dev python3-venv \
+            unzip wget zip zlib1g-dev
 
       - name: Configure Android SDK
         shell: bash
@@ -131,8 +112,7 @@ jobs:
             "git+https://github.com/kivy/buildozer.git"
 
           python -m pip install --user \
-            legacy-cgi \
-            "Cython==0.29.34"
+            legacy-cgi "Cython==0.29.34"
 
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -142,7 +122,6 @@ jobs:
           set -euo pipefail
 
           P4A_DIR="$HOME/python-for-android-izzy"
-
           P4A_COMMIT="bb42398b3eb7cf4d8c156b0612d98dd46e76e43b"
 
           rm -rf "$P4A_DIR"
@@ -153,38 +132,28 @@ jobs:
             https://github.com/kivy/python-for-android.git
 
           git -C "$P4A_DIR" fetch --depth 1 origin "$P4A_COMMIT"
-
           git -C "$P4A_DIR" checkout --detach FETCH_HEAD
 
           RECIPE="$P4A_DIR/pythonforandroid/recipes/libthorvg/__init__.py"
 
           test -f "$RECIPE"
 
-          # Disable only ThorVG's optional PNG loader.
-          python - "$RECIPE" <<'PY'
-import pathlib
-import sys
+          COUNT="$(grep -Fc \
+            -- '-Dloaders=svg,png,jpg,ttf,webp' \
+            "$RECIPE" || true)"
 
-recipe = pathlib.Path(sys.argv[1])
-content = recipe.read_text()
+          if [ "$COUNT" -ne 1 ]; then
+            echo "ERROR: Expected ThorVG setting not found exactly once."
+            exit 1
+          fi
 
-old = '        "-Dloaders=svg,png,jpg,ttf,webp",'
-new = '        "-Dloaders=svg,jpg,ttf,webp",'
+          sed -i \
+            's/-Dloaders=svg,png,jpg,ttf,webp/-Dloaders=svg,jpg,ttf,webp/' \
+            "$RECIPE"
 
-if content.count(old) != 1:
-    raise SystemExit(
-        "ERROR: Expected ThorVG loader setting was not found exactly once."
-    )
+          grep -F -- '-Dloaders=svg,jpg,ttf,webp' "$RECIPE"
 
-recipe.write_text(content.replace(old, new, 1))
-
-print("ThorVG PNG loader disabled successfully.")
-PY
-
-          grep -F -- \
-            '"-Dloaders=svg,jpg,ttf,webp",' "$RECIPE"
-
-          echo "Pinned Python-for-Android source prepared."
+          echo "Python-for-Android preparation passed."
 
       - name: Connect SDK to Buildozer
         shell: bash
