@@ -20,16 +20,21 @@ fullscreen = 0
 
 android.permissions = INTERNET
 
-android.api = 35
+android.api = 36
 
-android.build_tools_version = 35.0.0
+android.build_tools_version = 36.0.0
 
-# Android 7.0 minimum: Python 3.14 needs API 24.
+android.ndk = 29
+
 android.minapi = 24
 
 android.archs = arm64-v8a, armeabi-v7a
 
 android.skip_update = True
+
+# Use the python-for-android branch containing
+# the pip virtual-environment correction.
+p4a.branch = develop
 
 [buildozer]
 
