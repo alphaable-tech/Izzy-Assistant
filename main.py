@@ -1,4 +1,5 @@
-import ast, hashlib, hmac, json, math, operator, os, secrets, time
+import ast, hashlib, hmac, json, math, operator, os, secrets, time, threading, urllib.request
+from kivy.clock import Clock
 from pathlib import Path
 from kivy.app import App
 from kivy.metrics import dp
@@ -40,19 +41,20 @@ class IzzyApp(App):
     def build(self):
         self.title='Izzy'
         self.path=Path(self.user_data_dir)/'izzy_memory.json'
-        self.data={'salt':'','admin_hash':'','notes':[],'todos':[],'phrases':{
+        self.data={'salt':'','admin_hash':'','notes':[],'todos':[],'memories':[],'phrases':{
             'french':{'hello':'bonjour','thank you':'merci','water':'eau','yes':'oui','no':'non'},
             'spanish':{'hello':'hola','thank you':'gracias','water':'agua','yes':'sí','no':'no'},
             'swahili':{'hello':'habari','thank you':'asante','water':'maji','yes':'ndiyo','no':'hapana'}},'name':'Izzy'}
         if self.path.exists():
             try: self.data.update(json.loads(self.path.read_text()))
             except Exception: pass
+        self.data.setdefault('memories', [])
         self.root_box=BoxLayout(orientation='vertical',padding=dp(14),spacing=dp(9))
         self.root_box.add_widget(Label(text='[b]IZZY[/b]\nYour personal assistant',markup=True,font_size='25sp',size_hint_y=None,height=dp(75)))
         self.status=Label(text='Ready. Choose a tool below.',size_hint_y=None,height=dp(32))
         self.root_box.add_widget(self.status)
-        grid=GridLayout(cols=2,spacing=dp(8),size_hint_y=None,height=dp(210))
-        for title,fn in [('Calculator',self.calculator),('Convert units',self.convert),('Notes',self.notes),('To-do list',self.todos),('Translate',self.translate),('Password',self.password),('Help',self.help_popup),('Admin setup',self.admin_setup)]:
+        grid=GridLayout(cols=2,spacing=dp(8),size_hint_y=None,height=dp(250))
+        for title,fn in [('Chat with Izzy',self.chat),('Calculator',self.calculator),('Convert units',self.convert),('Notes',self.notes),('To-do list',self.todos),('Translate',self.translate),('Password',self.password),('Help',self.help_popup),('Admin setup',self.admin_setup)]:
             b=Button(text=title,font_size='16sp'); b.bind(on_release=lambda _,f=fn:f()); grid.add_widget(b)
         self.root_box.add_widget(grid)
         self.root_box.add_widget(Label(text='Izzy keeps notes and tasks on this device.',font_size='12sp',size_hint_y=None,height=dp(30)))
@@ -119,7 +121,110 @@ class IzzyApp(App):
         if len(pw)<6:self.show('Admin','Password must be at least 6 characters.'); return
         salt=secrets.token_hex(16); digest=hashlib.pbkdf2_hmac('sha256',pw.encode(),bytes.fromhex(salt),200000).hex()
         self.data.update(salt=salt,admin_hash=digest); self.save(); self.show('Admin','Admin password saved securely.')
+
+    def chat(self):
+        self.chat_history = []
+        self.chat_busy = False
+        box = BoxLayout(orientation='vertical', padding=dp(8), spacing=dp(8))
+        self.chat_log = TextInput(
+            text="Izzy: Hello! I'm ready to chat offline.\n\n"
+                 "To save a memory, type: remember: your fact here\n\n",
+            readonly=True, multiline=True, font_size='14sp'
+        )
+        box.add_widget(self.chat_log)
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
+        self.chat_input = TextInput(
+            hint_text="Message Izzy...", multiline=False,
+            size_hint_x=.78, font_size='15sp'
+        )
+        send = Button(text='Send', size_hint_x=.22)
+        send.bind(on_release=lambda *_: self.send_chat())
+        self.chat_input.bind(on_text_validate=lambda *_: self.send_chat())
+        row.add_widget(self.chat_input)
+        row.add_widget(send)
+        box.add_widget(row)
+        self.chat_popup = Popup(
+            title='Chat with Izzy - Offline',
+            content=box, size_hint=(.96, .92)
+        )
+        self.chat_popup.open()
+
+    def _append_chat(self, speaker, message):
+        self.chat_log.text += f'{speaker}: {message}\n\n'
+
+    def send_chat(self):
+        message = self.chat_input.text.strip()
+        if not message or self.chat_busy:
+            return
+        self.chat_input.text = ''
+        self._append_chat('You', message)
+
+        if message.lower().startswith('remember:'):
+            fact = message[len('remember:'):].strip()
+            if fact:
+                self.data.setdefault('memories', []).append(fact)
+                self.save()
+                self._append_chat('Izzy', "I've saved that in my memory on this phone.")
+            else:
+                self._append_chat('Izzy', "Tell me what you'd like me to remember.")
+            return
+
+        self.chat_busy = True
+        self.status.text = 'Izzy is thinking...'
+        history = list(self.chat_history)
+        history.append({'role': 'user', 'content': message})
+        self.chat_history = history
+        threading.Thread(
+            target=self._local_chat_worker,
+            args=(history,),
+            daemon=True
+        ).start()
+
+    def _local_chat_worker(self, history):
+        try:
+            saved = self.data.get('memories', [])[-30:]
+            memory_text = '\n'.join('- ' + str(item) for item in saved)
+            system_text = (
+                "You are Izzy, a friendly, helpful personal AI assistant. "
+                "You are running locally and should be honest about your abilities. "
+                "Use these saved memories when they are relevant:\n"
+                + (memory_text if memory_text else "No saved memories yet.")
+            )
+            payload = {
+                'model': 'local-model',
+                'messages': [{'role': 'system', 'content': system_text}] + history[-12:],
+                'temperature': 0.7,
+                'max_tokens': 350
+            }
+            request = urllib.request.Request(
+                'http://127.0.0.1:8080/v1/chat/completions',
+                data=json.dumps(payload).encode('utf-8'),
+                headers={'Content-Type': 'application/json'}
+            )
+            with urllib.request.urlopen(request, timeout=180) as response:
+                result = json.loads(response.read().decode('utf-8'))
+            answer = result['choices'][0]['message']['content']
+            Clock.schedule_once(lambda dt: self._local_chat_result(answer, None))
+        except Exception as error:
+            message = str(error)
+            Clock.schedule_once(lambda dt: self._local_chat_result(None, message))
+
+    def _local_chat_result(self, answer, error):
+        self.chat_busy = False
+        self.status.text = 'Ready.'
+        if error:
+            self._append_chat(
+                'Izzy',
+                "I couldn't reach my offline AI server. Please make sure "
+                "Termux is still running llama-server on port 8080. "
+                "Details: " + error
+            )
+            return
+        self.chat_history.append({'role': 'assistant', 'content': answer})
+        self.chat_history = self.chat_history[-12:]
+        self._append_chat('Izzy', answer)
+
     def help_popup(self):
-        self.show('Izzy help','Calculator: sqrt(144)+5\nConvert: 10 km mi, 5 kg lb, 20 c f\nNotes: save and view notes\nTo-do: add and view tasks\nTranslate: swahili thank you\nPassword: generate a secure password\nYour data is stored locally on this phone.')
+        self.show('Izzy help','Chat: open Chat with Izzy while Termux llama-server is running\nSave memory: type remember: followed by a fact\nCalculator: sqrt(144)+5\nConvert: 10 km mi, 5 kg lb, 20 c f\nNotes: save and view notes\nTo-do: add and view tasks\nTranslate: swahili thank you\nPassword: generate a secure password\nYour data is stored locally on this phone.')
 
 if __name__=='__main__': IzzyApp().run()
