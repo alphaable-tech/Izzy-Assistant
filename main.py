@@ -1,4 +1,4 @@
-if __name__ == '__mimport ast'
+import ast
 import hashlib
 import json
 import math
