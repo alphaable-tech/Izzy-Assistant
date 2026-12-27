@@ -21,492 +21,371 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.popup import Popup
 from kivy.graphics import Color, RoundedRectangle
 
-
-OPS = {
-    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
-    ast.Mod: operator.mod, ast.Pow: operator.pow,
-    ast.USub: operator.neg, ast.UAdd: operator.pos
-}
-FUNCS = {n: getattr(math, n) for n in
-         ('sqrt', 'sin', 'cos', 'tan', 'log', 'log10', 'exp', 'floor', 'ceil')}
-FUNCS.update(abs=abs, round=round)
-UNITS = {
-    ('km', 'mi'): lambda v: v / 1.609344,
-    ('mi', 'km'): lambda v: v * 1.609344,
-    ('kg', 'lb'): lambda v: v / 0.45359237,
-    ('lb', 'kg'): lambda v: v * 0.45359237,
-    ('c', 'f'): lambda v: v * 9 / 5 + 32,
-    ('f', 'c'): lambda v: (v - 32) * 5 / 9
-}
-
 BG = (0.035, 0.045, 0.085, 1)
 PANEL = (0.075, 0.09, 0.15, 1)
 ACCENT = (0.48, 0.34, 0.95, 1)
 TEXT = (0.93, 0.94, 1, 1)
 MUTED = (0.62, 0.67, 0.78, 1)
 
+OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+       ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+       ast.Mod: operator.mod, ast.USub: operator.neg, ast.UAdd: operator.pos}
+FUNCS = {n: getattr(math, n) for n in
+         ('sqrt', 'sin', 'cos', 'tan', 'log', 'log10', 'exp', 'floor', 'ceil')}
+FUNCS.update(abs=abs, round=round)
 
-def safe_math(expr):
-    def ev(node):
+
+def safe_math(expression):
+    def evaluate(node):
         if isinstance(node, ast.Constant) and type(node.value) in (int, float):
             return node.value
         if isinstance(node, ast.Name) and node.id in ('pi', 'e'):
             return getattr(math, node.id)
         if isinstance(node, ast.UnaryOp) and type(node.op) in OPS:
-            return OPS[type(node.op)](ev(node.operand))
+            return OPS[type(node.op)](evaluate(node.operand))
         if isinstance(node, ast.BinOp) and type(node.op) in OPS:
-            left, right = ev(node.left), ev(node.right)
-            if isinstance(node.op, ast.Pow):
-                result = float(left) ** float(right)
-                if not math.isfinite(result):
-                    raise ValueError('Result is too large')
-                return result
-            return OPS[type(node.op)](left, right)
+            return OPS[type(node.op)](evaluate(node.left), evaluate(node.right))
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                 and node.func.id in FUNCS):
-            return FUNCS[node.func.id](*(ev(arg) for arg in node.args))
-        raise ValueError('Unsupported expression')
-    return ev(ast.parse(expr.replace('^', '**'), mode='eval').body)
+            return FUNCS[node.func.id](*(evaluate(arg) for arg in node.args))
+        raise ValueError('Unsupported calculation')
+    result = evaluate(ast.parse(expression.replace('^', '**'), mode='eval').body)
+    if isinstance(result, (int, float)) and not math.isfinite(result):
+        raise ValueError('Result is not finite')
+    return result
 
 
 class IzzyApp(App):
     def build(self):
         self.title = 'Izzy'
         self.path = Path(self.user_data_dir) / 'izzy_memory.json'
-        self.data = {
-            'salt': '', 'admin_hash': '', 'notes': [], 'todos': [],
-            'memories': [], 'name': 'Izzy',
-            'phrases': {
-                'french': {'hello': 'bonjour', 'thank you': 'merci',
-                           'water': 'eau', 'yes': 'oui', 'no': 'non'},
-                'spanish': {'hello': 'hola', 'thank you': 'gracias',
-                            'water': 'agua', 'yes': 'sí', 'no': 'no'},
-                'swahili': {'hello': 'habari', 'thank you': 'asante',
-                            'water': 'maji', 'yes': 'ndiyo', 'no': 'hapana'}
-            }
-        }
-        if self.path.exists():
-            try:
+        self.data = {'memories': [], 'notes': [], 'todos': [],
+                     'salt': '', 'admin_hash': ''}
+        try:
+            if self.path.exists():
                 self.data.update(json.loads(self.path.read_text(encoding='utf-8')))
-            except Exception:
-                pass
-        for key in ('notes', 'todos', 'memories'):
+        except Exception:
+            pass
+        for key in ('memories', 'notes', 'todos'):
             self.data.setdefault(key, [])
-
         self.chat_history = []
         self.chat_busy = False
 
-        self.root_box = BoxLayout(
-            orientation='vertical', padding=dp(14), spacing=dp(10)
-        )
+        self.root_box = BoxLayout(orientation='vertical', padding=dp(12), spacing=dp(8))
         with self.root_box.canvas.before:
             Color(*BG)
-            self.bg_rect = RoundedRectangle(
-                pos=self.root_box.pos, size=self.root_box.size, radius=[0]
-            )
-        self.root_box.bind(pos=self._update_bg, size=self._update_bg)
-
-        header = BoxLayout(size_hint_y=None, height=dp(58), spacing=dp(8))
-        brand = BoxLayout(orientation='vertical', spacing=0)
-        brand.add_widget(Label(
-            text='IZZY', bold=True, color=TEXT, font_size='23sp',
-            halign='left', valign='middle'
-        ))
-        brand.add_widget(Label(
-            text='YOUR PERSONAL AI COMPANION', color=MUTED,
-            font_size='9sp', halign='left', valign='top'
-        ))
-        header.add_widget(brand)
-        self.header_status = Label(
-            text='● LOCAL AI READY', color=(0.45, 0.85, 0.68, 1),
-            font_size='10sp', size_hint_x=None, width=dp(112)
-        )
-        header.add_widget(self.header_status)
+            self.bg_rect = RoundedRectangle(pos=self.root_box.pos,
+                                            size=self.root_box.size, radius=[0])
+        self.root_box.bind(pos=self.update_bg, size=self.update_bg)
+        header = BoxLayout(size_hint_y=None, height=dp(54))
+        header.add_widget(Label(text='IZZY', color=TEXT, bold=True, font_size='24sp'))
+        self.status = Label(text='● LOCAL ASSISTANT', color=(.45, .85, .68, 1),
+                            font_size='10sp')
+        header.add_widget(self.status)
         self.root_box.add_widget(header)
-
         self.page_area = BoxLayout()
         self.root_box.add_widget(self.page_area)
-
-        self.nav = GridLayout(
-            cols=5, size_hint_y=None, height=dp(62), spacing=dp(5)
-        )
-        for label, page in (
-            ('Home', 'home'), ('Chat', 'chat'), ('Memory', 'memory'),
-            ('Tools', 'tools'), ('Voice', 'voice')
-        ):
-            button = Button(
-                text=label, font_size='11sp', background_normal='',
-                background_color=ACCENT if page == 'home' else PANEL,
-                color=TEXT
-            )
-            button.bind(on_release=lambda _, p=page: self.show_page(p))
-            self.nav.add_widget(button)
+        self.nav = GridLayout(cols=5, size_hint_y=None, height=dp(54), spacing=dp(4))
+        self.pages = ('Home', 'Chat', 'Memory', 'Tools', 'Voice')
+        for page in self.pages:
+            b = Button(text=page, font_size='11sp', color=TEXT,
+                       background_normal='', background_color=PANEL)
+            b.bind(on_release=lambda _, p=page.lower(): self.show_page(p))
+            self.nav.add_widget(b)
         self.root_box.add_widget(self.nav)
         self.show_page('home')
         return self.root_box
 
-    def _update_bg(self, *_):
+    def update_bg(self, *_):
         self.bg_rect.pos = self.root_box.pos
         self.bg_rect.size = self.root_box.size
 
     def panel(self, orientation='vertical', **kwargs):
-        box = BoxLayout(
-            orientation=orientation, padding=dp(12), spacing=dp(8), **kwargs
-        )
+        box = BoxLayout(orientation=orientation, padding=dp(10),
+                        spacing=dp(8), **kwargs)
         with box.canvas.before:
             Color(*PANEL)
-            rect = RoundedRectangle(
-                pos=box.pos, size=box.size, radius=[dp(16)]
-            )
-        box.bind(
-            pos=lambda widget, value: setattr(rect, 'pos', value),
-            size=lambda widget, value: setattr(rect, 'size', value)
-        )
+            rect = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(14)])
+        box.bind(pos=lambda w, v: setattr(rect, 'pos', v),
+                 size=lambda w, v: setattr(rect, 'size', v))
         return box
 
     def heading(self, title, subtitle=''):
-        wrap = BoxLayout(
-            orientation='vertical', size_hint_y=None,
-            height=dp(64), spacing=dp(3)
-        )
-        wrap.add_widget(Label(
-            text=title, color=TEXT, bold=True, font_size='21sp',
-            halign='left', valign='middle'
-        ))
+        box = BoxLayout(orientation='vertical', size_hint_y=None,
+                        height=dp(65), spacing=dp(2))
+        box.add_widget(Label(text=title, color=TEXT, bold=True,
+                             font_size='21sp', halign='left'))
         if subtitle:
-            wrap.add_widget(Label(
-                text=subtitle, color=MUTED, font_size='11sp',
-                halign='left', valign='top'
-            ))
-        return wrap
+            box.add_widget(Label(text=subtitle, color=MUTED,
+                                 font_size='11sp', halign='left'))
+        return box
 
-    def make_button(self, title, callback, accent=False):
-        button = Button(
-            text=title, size_hint_y=None, height=dp(48),
-            font_size='14sp', background_normal='',
-            background_color=ACCENT if accent else PANEL, color=TEXT
-        )
-        button.bind(on_release=lambda *_: callback())
-        return button
+    def button(self, text, callback, accent=False):
+        b = Button(text=text, size_hint_y=None, height=dp(44),
+                   background_normal='', background_color=ACCENT if accent else PANEL,
+                   color=TEXT, font_size='13sp')
+        b.bind(on_release=lambda *_: callback())
+        return b
 
     def show_page(self, page):
-        self.current_page = page
         self.page_area.clear_widgets()
-        for child in self.nav.children:
-            child.background_color = PANEL
-        index = {'home': 4, 'chat': 3, 'memory': 2, 'tools': 1, 'voice': 0}
-        if page in index and len(self.nav.children) > index[page]:
-            self.nav.children[index[page]].background_color = ACCENT
+        self.current_page = page
+        for i, child in enumerate(self.nav.children):
+            child.background_color = ACCENT if self.pages[4-i].lower() == page else PANEL
 
         if page == 'home':
             root = BoxLayout(orientation='vertical', spacing=dp(12))
-            hero = self.panel(
-                orientation='vertical', size_hint_y=None, height=dp(205)
-            )
-            hero.add_widget(Label(
-                text='✦', color=ACCENT, font_size='36sp',
-                size_hint_y=None, height=dp(48)
-            ))
-            hero.add_widget(Label(
-                text='Hello, I’m Izzy', color=TEXT,
-                bold=True, font_size='24sp'
-            ))
-            hero.add_widget(Label(
-                text='Your friendly AI assistant', color=MUTED,
-                font_size='13sp'
-            ))
-            hero.add_widget(Label(
-                text='Offline brain: Qwen • Memory on this phone',
-                color=(0.55, 0.85, 0.72, 1), font_size='11sp'
-            ))
+            hero = self.panel(size_hint_y=None, height=dp(205))
+            hero.add_widget(Label(text='✦', color=ACCENT, font_size='38sp'))
+            hero.add_widget(Label(text='Hello, I’m Izzy', color=TEXT,
+                                  bold=True, font_size='24sp'))
+            hero.add_widget(Label(text='Your friendly AI assistant',
+                                  color=MUTED, font_size='13sp'))
+            hero.add_widget(Label(text='Offline brain: Qwen • Memory on this phone',
+                                  color=(.55, .85, .72, 1), font_size='11sp'))
             root.add_widget(hero)
-            root.add_widget(self.heading(
-                'Your workspace', 'Everything you need, together.'
-            ))
-            tiles = GridLayout(
-                cols=2, spacing=dp(9), size_hint_y=None, height=dp(170)
-            )
-            tile_data = [
-                ('Chat', 'Talk to Izzy', lambda: self.show_page('chat')),
-                ('Memory', f'{len(self.data["memories"])} saved memories',
-                 lambda: self.show_page('memory')),
-                ('Tools', 'Notes, tasks & calculator',
-                 lambda: self.show_page('tools')),
-                ('Voice', 'Voice features coming next',
-                 lambda: self.show_page('voice'))
-            ]
-            for title, subtitle, callback in tile_data:
-                tile = self.panel(orientation='vertical')
-                tile.add_widget(Label(
-                    text=title, color=TEXT, bold=True, font_size='16sp'
-                ))
-                tile.add_widget(Label(
-                    text=subtitle, color=MUTED, font_size='10sp'
-                ))
-                tap = Button(
-                    text='Open', size_hint_y=None, height=dp(32),
-                    background_normal='', background_color=ACCENT, color=TEXT
-                )
-                tap.bind(on_release=lambda _, fn=callback: fn())
-                tile.add_widget(tap)
-                tiles.add_widget(tile)
-            root.add_widget(tiles)
-            root.add_widget(Label(
-                text='Tip: in Chat, type remember: followed by something important.',
-                color=MUTED, font_size='10sp',
-                size_hint_y=None, height=dp(34)
-            ))
+            root.add_widget(self.heading('Your workspace', 'Choose where to begin'))
+            grid = GridLayout(cols=2, spacing=dp(8))
+            for name, desc, target in (
+                ('Chat', 'Talk to Izzy', 'chat'),
+                ('Memory', f'{len(self.data["memories"])} saved facts', 'memory'),
+                ('Tools', 'Notes, tasks, calculator', 'tools'),
+                ('Voice', 'Voice features coming next', 'voice')):
+                tile = self.panel()
+                tile.add_widget(Label(text=name, color=TEXT, bold=True))
+                tile.add_widget(Label(text=desc, color=MUTED, font_size='10sp'))
+                tile.add_widget(self.button('Open', lambda p=target: self.show_page(p), True))
+                grid.add_widget(tile)
+            root.add_widget(grid)
             self.page_area.add_widget(root)
 
         elif page == 'chat':
-            root = self.panel(orientation='vertical')
-            root.add_widget(self.heading(
-                'Chat with Izzy', 'Your local Qwen assistant'
-            ))
+            root = self.panel()
+            root.add_widget(self.heading('Chat with Izzy', 'Local Qwen model via Termux'))
             self.chat_scroll = ScrollView()
-            self.chat_label = Label(
-                text='[b]Izzy[/b]: Hi! I’m here. What would you like to talk about?\n\n',
-                markup=True, color=TEXT, font_size='14sp',
-                size_hint_y=None, halign='left', valign='top'
-            )
-            self.chat_label.bind(
-                width=lambda widget, value:
-                    setattr(widget, 'text_size', (value, None)),
-                texture_size=lambda widget, value:
-                    setattr(widget, 'height', value[1] + dp(18))
-            )
+            self.chat_label = Label(text='[b]Izzy[/b]: Hi! What would you like to talk about?\n\n',
+                                    markup=True, color=TEXT, font_size='14sp',
+                                    size_hint_y=None, halign='left', valign='top')
+            self.chat_label.bind(width=lambda w, v: setattr(w, 'text_size', (v, None)),
+                                 texture_size=lambda w, v: setattr(w, 'height', v[1]+dp(20)))
             self.chat_scroll.add_widget(self.chat_label)
             root.add_widget(self.chat_scroll)
-            row = BoxLayout(
-                size_hint_y=None, height=dp(48), spacing=dp(6)
-            )
-            self.chat_input = TextInput(
-                hint_text='Message Izzy...', multiline=False,
-                size_hint_x=.78, font_size='14sp',
-                background_color=(.12, .14, .21, 1),
-                foreground_color=TEXT, cursor_color=TEXT
-            )
-            send = Button(
-                text='Send', size_hint_x=.22, background_normal='',
-                background_color=ACCENT, color=TEXT
-            )
+            row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(5))
+            self.chat_input = TextInput(hint_text='Message Izzy...', multiline=False,
+                                        foreground_color=TEXT, background_color=(.12,.14,.21,1))
+            send = Button(text='Send', background_normal='', background_color=ACCENT,
+                          color=TEXT, size_hint_x=.25)
             send.bind(on_release=lambda *_: self.send_chat())
-            self.chat_input.bind(
-                on_text_validate=lambda *_: self.send_chat()
-            )
+            self.chat_input.bind(on_text_validate=lambda *_: self.send_chat())
             row.add_widget(self.chat_input)
             row.add_widget(send)
             root.add_widget(row)
-            root.add_widget(Label(
-                text='Save a fact: remember: my favourite colour is blue',
-                color=MUTED, font_size='10sp',
-                size_hint_y=None, height=dp(22)
-            ))
+            root.add_widget(Label(text='Save a fact with: remember: my favourite colour is blue',
+                                  color=MUTED, font_size='10sp', size_hint_y=None,
+                                  height=dp(24)))
             self.page_area.add_widget(root)
 
         elif page == 'memory':
-            root = BoxLayout(orientation='vertical', spacing=dp(10))
-            root.add_widget(self.heading(
-                'Izzy’s memory', 'Facts saved on this phone'
-            ))
-            root.add_widget(self.make_button(
-                '+ Add a memory',
-                lambda: self.ask(
-                    'Save a memory', 'What should Izzy remember?',
-                    self._add_memory
-                ),
-                True
-            ))
-            memories = self.data.get('memories', [])
-            if memories:
-                scroll = ScrollView()
-                listing = BoxLayout(
-                    orientation='vertical', spacing=dp(7), size_hint_y=None
-                )
-                listing.bind(minimum_height=listing.setter('height'))
-                for number, item in enumerate(memories, 1):
-                    card = self.panel(
-                        size_hint_y=None, height=dp(58)
-                    )
-                    card.add_widget(Label(
-                        text=f'{number}. {item}', color=TEXT,
-                        font_size='12sp', halign='left', valign='middle',
-                        text_size=(dp(270), None)
-                    ))
-                    listing.add_widget(card)
-                scroll.add_widget(listing)
-                root.add_widget(scroll)
-            else:
-                empty = self.panel()
-                empty.add_widget(Label(
-                    text='No memories saved yet.\nChat with Izzy and type “remember: …”',
-                    color=MUTED, halign='center'
-                ))
-                root.add_widget(empty)
+            root = BoxLayout(orientation='vertical', spacing=dp(8))
+            root.add_widget(self.heading('Izzy’s memory', 'Saved privately on this phone'))
+            root.add_widget(self.button('+ Add memory',
+                lambda: self.ask('Add memory', 'What should Izzy remember?', self.add_memory), True))
+            listing = BoxLayout(orientation='vertical', size_hint_y=None, spacing=dp(6))
+            listing.bind(minimum_height=listing.setter('height'))
+            for i, item in enumerate(self.data['memories'], 1):
+                listing.add_widget(Label(text=f'{i}. {item}', color=TEXT,
+                                         size_hint_y=None, height=dp(42),
+                                         halign='left', text_size=(dp(300), None)))
+            scroll = ScrollView()
+            scroll.add_widget(listing)
+            root.add_widget(scroll)
             self.page_area.add_widget(root)
 
         elif page == 'tools':
-            root = BoxLayout(orientation='vertical', spacing=dp(10))
-            root.add_widget(self.heading(
-                'Your tools', 'Useful everyday features'
-            ))
-            grid = GridLayout(cols=2, spacing=dp(8))
-            tools = [
-                ('Calculator', self.calculator),
-                ('Unit converter', self.convert),
-                ('Notes', self.notes_list_then_add),
-                ('To-do list', self.todos),
-                ('Translate', self.translate),
-                ('Password generator', self.password),
-                ('Admin setup', self.admin_setup),
-                ('Help', self.help_popup)
-            ]
-            for title, callback in tools:
-                grid.add_widget(self.make_button(title, callback))
+            root = BoxLayout(orientation='vertical', spacing=dp(8))
+            root.add_widget(self.heading('Your tools', 'Everyday utilities'))
+            grid = GridLayout(cols=2, spacing=dp(7))
+            for name, action in (
+                ('Calculator', self.calculator), ('Unit converter', self.convert),
+                ('Notes', self.notes), ('To-do list', self.todos),
+                ('Translate', self.translate), ('Password generator', self.password),
+                ('Admin setup', self.admin_setup), ('Help', self.help_popup)):
+                grid.add_widget(self.button(name, action))
             root.add_widget(grid)
             self.page_area.add_widget(root)
 
         elif page == 'voice':
-            root = self.panel(orientation='vertical')
-            root.add_widget(self.heading(
-                'Voice with Izzy', 'Speak naturally and hear replies'
-            ))
-            root.add_widget(Label(
-                text='🎙', font_size='48sp', color=ACCENT
-            ))
-            root.add_widget(Label(
-                text='Voice input and spoken replies are not active yet.',
-                color=TEXT, halign='center', font_size='14sp'
-            ))
-            root.add_widget(Label(
-                text='For now, use Chat to talk to Izzy by typing.',
-                color=MUTED, halign='center', font_size='11sp'
-            ))
+            root = self.panel()
+            root.add_widget(self.heading('Voice with Izzy', 'Speak and hear replies'))
+            root.add_widget(Label(text='🎙', font_size='48sp', color=ACCENT))
+            root.add_widget(Label(text='Voice input and spoken replies are not active yet.',
+                                  color=TEXT, halign='center'))
+            root.add_widget(Label(text='Use Chat to talk to Izzy by typing.',
+                                  color=MUTED, halign='center'))
             self.page_area.add_widget(root)
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_text(
-            json.dumps(self.data, indent=2, ensure_ascii=False),
-            encoding='utf-8'
-        )
-        os.replace(temporary, self.path)
+        temp = self.path.with_suffix('.tmp')
+        temp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding='utf-8')
+        os.replace(temp, self.path)
 
-    def ask(self, title, hint, callback, default=''):
-        box = BoxLayout(
-            orientation='vertical', padding=dp(10), spacing=dp(8)
-        )
-        field = TextInput(
-            text=default, hint_text=hint, multiline=False,
-            size_hint_y=None, height=dp(48)
-        )
-        box.add_widget(field)
-        row = BoxLayout(
-            size_hint_y=None, height=dp(46), spacing=dp(8)
-        )
-        popup = Popup(
-            title=title, content=box, size_hint=(.9, None), height=dp(190)
-        )
-        okay = Button(text='Save')
+    def popup_message(self, title, message):
+        Popup(title=title, content=Label(text=str(message)),
+              size_hint=(.88, .42)).open()
+
+    def ask(self, title, hint, callback):
+        content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(8))
+        field = TextInput(hint_text=hint, multiline=False, size_hint_y=None, height=dp(46))
+        content.add_widget(field)
+        row = BoxLayout(size_hint_y=None, height=dp(44))
+        popup = Popup(title=title, content=content, size_hint=(.9, None), height=dp(170))
+        ok = Button(text='Save')
         cancel = Button(text='Cancel')
-        okay.bind(on_release=lambda *_: (
-            popup.dismiss(), callback(field.text.strip())
-        ))
+        ok.bind(on_release=lambda *_: (popup.dismiss(), callback(field.text.strip())))
         cancel.bind(on_release=popup.dismiss)
-        row.add_widget(okay)
+        row.add_widget(ok)
         row.add_widget(cancel)
-        box.add_widget(row)
+        content.add_widget(row)
         popup.open()
 
-    def show(self, title, message):
-        Popup(
-            title=title, content=Label(text=str(message)),
-            size_hint=(.88, .45)
-        ).open()
+    def add_memory(self, value):
+        if value:
+            self.data['memories'].append(value)
+            self.save()
+            self.popup_message('Memory saved', 'Izzy will be able to use this memory.')
+            self.show_page('memory')
 
-    def help_popup(self):
-        self.show(
-            'Izzy help',
-            'Chat: talk to your local Qwen model while llama-server is running '
-            'in Termux on 127.0.0.1:8080.\n\n'
-            'Memory: save facts using “remember: ...”.\n'
-            'Tools: calculator, conversions, notes, tasks, translations and '
-            'password generation.\n\n'
-            'Voice and phone controls are not enabled in this build.'
-        )
-
-    def _append_chat(self, speaker, message):
+    def append_chat(self, who, message):
         if hasattr(self, 'chat_label'):
-            safe_message = str(message).replace('[', '(').replace(']', ')')
-            self.chat_label.text += (
-                f'[b]{speaker}[/b]: {safe_message}\n\n'
-            )
-            Clock.schedule_once(
-                lambda dt: setattr(self.chat_scroll, 'scroll_y', 0), .1
-            )
+            safe = str(message).replace('[', '(').replace(']', ')')
+            self.chat_label.text += f'[b]{who}[/b]: {safe}\n\n'
+            Clock.schedule_once(lambda dt: setattr(self.chat_scroll, 'scroll_y', 0), .1)
 
     def send_chat(self):
         message = self.chat_input.text.strip()
         if not message or self.chat_busy:
             return
         self.chat_input.text = ''
-        self._append_chat('You', message)
-
+        self.append_chat('You', message)
         if message.lower().startswith('remember:'):
             fact = message[len('remember:'):].strip()
             if fact:
-                self.data.setdefault('memories', []).append(fact)
+                self.data['memories'].append(fact)
                 self.save()
-                self._append_chat(
-                    'Izzy', 'I’ve saved that in my memory on this phone.'
-                )
+                self.append_chat('Izzy', 'I saved that in my memory on this phone.')
             else:
-                self._append_chat(
-                    'Izzy', 'Tell me what you would like me to remember.'
-                )
+                self.append_chat('Izzy', 'Tell me what you want me to remember.')
             return
-
         self.chat_busy = True
-        self.header_status.text = '● THINKING…'
+        self.status.text = '● THINKING…'
         self.chat_history.append({'role': 'user', 'content': message})
-        history = self.chat_history[-12:]
-        threading.Thread(
-            target=self._local_chat_worker, args=(history,), daemon=True
-        ).start()
+        threading.Thread(target=self.local_chat_worker,
+                         args=(self.chat_history[-12:].copy(),), daemon=True).start()
 
-    def _local_chat_worker(self, history):
+    def local_chat_worker(self, history):
         try:
-            saved = self.data.get('memories', [])[-30:]
-            memory_text = '\n'.join('- ' + str(item) for item in saved)
-            system_text = (
-                'You are Izzy, a friendly, helpful personal AI assistant. '
-                'You are running locally and should be honest about your '
-                'abilities. Use these saved memories when relevant:\n'
-                + (memory_text if memory_text else 'No saved memories yet.')
-            )
-            payload = {
-                'model': 'local-model',
-                'messages': [
-                    {'role': 'system', 'content': system_text}
-                ] + history,
-                'temperature': 0.7,
-                'max_tokens': 350
-            }
+            memories = '\n'.join('- ' + str(x) for x in self.data.get('memories', [])[-30:])
+            system = ('You are Izzy, a friendly and honest personal AI assistant. '
+                      'Use these saved memories when relevant:\n' + (memories or 'No saved memories.'))
+            payload = {'model': 'local-model',
+                       'messages': [{'role': 'system', 'content': system}] + history,
+                       'temperature': .7, 'max_tokens': 350}
             request = urllib.request.Request(
                 'http://127.0.0.1:8080/v1/chat/completions',
-                data=json.dumps(payload).encode('utf-8'),
-                headers={'Content-Type': 'application/json'}
-            )
+                data=json.dumps(payload).encode(),
+                headers={'Content-Type': 'application/json'})
             with urllib.request.urlopen(request, timeout=180) as response:
-                result = json.loads(response.read().decode('utf-8'))
+                result = json.loads(response.read().decode())
             answer = result['choices'][0]['message']['content']
-            Clock.schedule_once(
-                lambda dt: self._local_chat_result(answer, None)
-            )
-        except Exception as error:
-            error_text = str(error)
-            Clock.schedule_once(
-                lambda dt: self._local_chat_result(None, error_text)
-        
+            Clock.schedule_once(lambda dt: self.chat_result(answer, None))
+        except Exception as exc:
+            error = str(exc)
+            Clock.schedule_once(lambda dt: self.chat_result(None, error))
+
+    def chat_result(self, answer, error):
+        self.chat_busy = False
+        self.status.text = '● LOCAL ASSISTANT'
+        if error:
+            self.append_chat('Izzy', 'I could not reach the local AI server. Please make sure llama-server is running in Termux on port 8080. Details: ' + error)
+        else:
+            self.chat_history.append({'role': 'assistant', 'content': answer})
+            self.append_chat('Izzy', answer)
+
+    def calculator(self):
+        self.ask('Calculator', 'Example: sqrt(81) + 5 * 2',
+                 lambda value: self.popup_message('Result',
+                     safe_math(value) if value else 'Enter a calculation.'))
+
+    def convert(self):
+        def run(value):
+            try:
+                parts = value.lower().replace(' to ', ' ').split()
+                number, source, target = float(parts[0]), parts[1], parts[2]
+                conversions = {
+                    ('km','mi'): lambda x:x/1.609344, ('mi','km'):lambda x:x*1.609344,
+                    ('kg','lb'):lambda x:x/0.45359237, ('lb','kg'):lambda x:x*0.45359237,
+                    ('c','f'):lambda x:x*9/5+32, ('f','c'):lambda x:(x-32)*5/9}
+                result = conversions[(source,target)](number)
+                self.popup_message('Conversion', f'{number:g} {source} = {result:.4g} {target}')
+            except Exception:
+                self.popup_message('Converter', 'Use: 10 km mi, 5 kg lb, or 20 c f')
+        self.ask('Unit converter', 'Example: 10 km mi', run)
+
+    def notes(self):
+        def add(value):
+            if value:
+                self.data['notes'].append(value)
+                self.save()
+                self.popup_message('Note saved', value)
+        self.ask('New note', 'Write your note', add)
+
+    def todos(self):
+        def add(value):
+            if value:
+                self.data['todos'].append({'task': value, 'done': False})
+                self.save()
+                self.popup_message('Task added', value)
+        self.ask('Add task', 'What do you need to do?', add)
+
+    def translate(self):
+        def run(value):
+            try:
+                language, phrase = value.split(':', 1)
+                dictionary = {
+                    'swahili': {'hello':'habari','thank you':'asante','water':'maji','yes':'ndiyo','no':'hapana'},
+                    'spanish': {'hello':'hola','thank you':'gracias','water':'agua','yes':'sí','no':'no'},
+                    'french': {'hello':'bonjour','thank you':'merci','water':'eau','yes':'oui','no':'non'}}
+                result = dictionary[language.strip().lower()].get(phrase.strip().lower(), 'Phrase not in the small offline dictionary.')
+                self.popup_message('Translation', result)
+            except Exception:
+                self.popup_message('Translate', 'Use language: phrase, e.g. swahili: hello')
+        self.ask('Translate', 'Example: swahili: hello', run)
+
+    def password(self):
+        value = secrets.token_urlsafe(16)
+        self.popup_message('Generated password', value)
+
+    def admin_setup(self):
+        def set_password(value):
+            if len(value) < 6:
+                self.popup_message('Admin setup', 'Use at least 6 characters.')
+                return
+            salt = secrets.token_hex(16)
+            digest = hashlib.pbkdf2_hmac('sha256', value.encode(),
+                                         bytes.fromhex(salt), 200000).hex()
+            self.data.update(salt=salt, admin_hash=digest)
+            self.save()
+            self.popup_message('Admin setup', 'Admin password saved securely as a hash.')
+        self.ask('Set admin password', 'At least 6 characters', set_password)
+
+    def help_popup(self):
+        self.popup_message('Izzy help',
+            'Chat uses your local Qwen model while llama-server is running in Termux at 127.0.0.1:8080. '
+            'Use remember: followed by a fact to save it. Memory is stored on this phone. '
+            'Tools include calculator, unit conversion, notes, tasks, simple offline translation and password generation. '
+            'Voice, online AI and device controls are not enabled in this build.')
+
+
+if __name__ == '__main__':
+    IzzyApp().run()
