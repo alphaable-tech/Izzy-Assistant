@@ -21,6 +21,29 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.popup import Popup
 from kivy.graphics import Color, RoundedRectangle
 
+# Android voice support. These imports are only available in the Android APK.
+try:
+    from android.permissions import Permission, request_permissions
+    from android.activity import bind as android_bind
+    from android import mActivity
+    from jnius import autoclass, PythonJavaClass, java_method
+    ANDROID_VOICE = True
+except Exception:
+    ANDROID_VOICE = False
+
+if ANDROID_VOICE:
+    class _IzzyTTSInitListener(PythonJavaClass):
+        __javainterfaces__ = ['android/speech/tts/TextToSpeech$OnInitListener']
+        __javacontext__ = 'app'
+
+        def __init__(self, app):
+            super().__init__()
+            self.app = app
+
+@java_method('(I)V')
+        def onInit(self, status):
+            Clock.schedule_once(lambda dt: self.app._tts_initialized(status), 0)
+
 BG = (0.035, 0.045, 0.085, 1)
 PANEL = (0.075, 0.09, 0.15, 1)
 ACCENT = (0.48, 0.34, 0.95, 1)
@@ -56,6 +79,107 @@ def safe_math(expression):
 
 
 class IzzyApp(App):
+    def on_start(self):
+        if ANDROID_VOICE:
+            try:
+                # Bind on the UI thread as required by python-for-android.
+                android_bind(on_activity_result=self.on_activity_result)
+                self._init_android_tts()
+            except Exception as exc:
+                self.voice_error = str(exc)
+
+    def _init_android_tts(self):
+        try:
+            TextToSpeech = autoclass('android.speech.tts.TextToSpeech')
+            self._tts_class = TextToSpeech
+            self.tts_listener = _IzzyTTSInitListener(self)
+            self.tts = TextToSpeech(mActivity, self.tts_listener)
+        except Exception as exc:
+            self.tts = None
+            self.voice_error = str(exc)
+
+    def _tts_initialized(self, status):
+        try:
+            if status == self._tts_class.SUCCESS:
+                Locale = autoclass('java.util.Locale')
+                self.tts.setLanguage(Locale.getDefault())
+                self.tts_ready = True
+                if hasattr(self, 'voice_status'):
+                    self.voice_status.text = 'Spoken replies are ready.'
+            else:
+                self.tts_ready = False
+                if hasattr(self, 'voice_status'):
+                    self.voice_status.text = 'Android text-to-speech is unavailable.'
+        except Exception as exc:
+            self.tts_ready = False
+            self.voice_error = str(exc)
+
+    def speak_reply(self, text):
+        if not self.voice_replies or not ANDROID_VOICE or not self.tts_ready:
+            return
+        try:
+            self.tts.speak(str(text), self._tts_class.QUEUE_FLUSH, None, 'izzy_reply')
+        except Exception as exc:
+            self.voice_error = str(exc)
+
+    def start_voice_input(self):
+        if not ANDROID_VOICE:
+            self.popup_message('Voice unavailable',
+                               'Voice input is available in the Android APK, not the desktop preview.')
+            return
+        try:
+            self.voice_status.text = 'Requesting microphone permission…'
+            request_permissions([Permission.RECORD_AUDIO], self._voice_permission_result)
+        except Exception as exc:
+            self.voice_status.text = 'Could not request microphone permission: ' + str(exc)
+
+    def _voice_permission_result(self, permissions, grant_results):
+        try:
+            granted = bool(grant_results) and all(bool(value) for value in grant_results)
+            if not granted:
+                self.voice_status.text = 'Microphone permission was not granted. Enable it in Android Settings.'
+                return
+            self._launch_speech_recognizer()
+        except Exception as exc:
+            self.voice_status.text = 'Permission check failed: ' + str(exc)
+
+    def _launch_speech_recognizer(self):
+        try:
+            Intent = autoclass('android.content.Intent')
+            RecognizerIntent = autoclass('android.speech.RecognizerIntent')
+            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, 'Speak to Izzy')
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, 'en')
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            self.voice_status.text = 'Listening… speak in the Android voice window.'
+            mActivity.startActivityForResult(intent, 4242)
+        except Exception as exc:
+            self.voice_status.text = ('Could not open Android speech recognition. '
+                                      'Check that a speech service is installed. ' + str(exc))
+
+    def on_activity_result(self, request_code, result_code, intent):
+        if int(request_code) != 4242:
+            return
+        try:
+            Activity = autoclass('android.app.Activity')
+            if int(result_code) != int(Activity.RESULT_OK) or intent is None:
+                self.voice_status.text = 'Voice input cancelled. You can try again.'
+                return
+            RecognizerIntent = autoclass('android.speech.RecognizerIntent')
+            results = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            if results is None or results.size() == 0:
+                self.voice_status.text = 'I did not catch that. Please try again.'
+                return
+            spoken_text = str(results.get(0))
+            self.show_page('chat')
+            self.chat_input.text = spoken_text
+            self.send_chat()
+        except Exception as exc:
+            if hasattr(self, 'voice_status'):
+                self.voice_status.text = 'Could not read voice result: ' + str(exc)
+
     def build(self):
         self.title = 'Izzy'
         self.path = Path(self.user_data_dir) / 'izzy_memory.json'
@@ -70,6 +194,10 @@ class IzzyApp(App):
             self.data.setdefault(key, [])
         self.chat_history = []
         self.chat_busy = False
+        self.voice_replies = True
+        self.tts = None
+        self.tts_ready = False
+        self.voice_error = ''
 
         self.root_box = BoxLayout(orientation='vertical', padding=dp(12), spacing=dp(8))
         with self.root_box.canvas.before:
@@ -150,7 +278,7 @@ class IzzyApp(App):
                 ('Chat', 'Talk to Izzy', 'chat'),
                 ('Memory', f'{len(self.data["memories"])} saved facts', 'memory'),
                 ('Tools', 'Notes, tasks, calculator', 'tools'),
-                ('Voice', 'Voice features coming next', 'voice')):
+                ('Voice', 'Speak and hear replies', 'voice')):
                 tile = self.panel()
                 tile.add_widget(Label(text=name, color=TEXT, bold=True))
                 tile.add_widget(Label(text=desc, color=MUTED, font_size='10sp'))
@@ -173,11 +301,15 @@ class IzzyApp(App):
             row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(5))
             self.chat_input = TextInput(hint_text='Message Izzy...', multiline=False,
                                         foreground_color=TEXT, background_color=(.12,.14,.21,1))
+            mic = Button(text='🎙', background_normal='', background_color=PANEL,
+                         color=TEXT, size_hint_x=.18)
+            mic.bind(on_release=lambda *_: self.start_voice_input())
             send = Button(text='Send', background_normal='', background_color=ACCENT,
-                          color=TEXT, size_hint_x=.25)
+                          color=TEXT, size_hint_x=.22)
             send.bind(on_release=lambda *_: self.send_chat())
             self.chat_input.bind(on_text_validate=lambda *_: self.send_chat())
             row.add_widget(self.chat_input)
+            row.add_widget(mic)
             row.add_widget(send)
             root.add_widget(row)
             root.add_widget(Label(text='Save a fact with: remember: my favourite colour is blue',
@@ -216,13 +348,24 @@ class IzzyApp(App):
 
         elif page == 'voice':
             root = self.panel()
-            root.add_widget(self.heading('Voice with Izzy', 'Speak and hear replies'))
+            root.add_widget(self.heading('Voice with Izzy',
+                'Tap to speak; Izzy can read her AI replies aloud.'))
             root.add_widget(Label(text='🎙', font_size='48sp', color=ACCENT))
-            root.add_widget(Label(text='Voice input and spoken replies are not active yet.',
-                                  color=TEXT, halign='center'))
-            root.add_widget(Label(text='Use Chat to talk to Izzy by typing.',
-                                  color=MUTED, halign='center'))
+            self.voice_status = Label(
+                text='Tap Speak to Izzy and allow microphone access when Android asks.',
+                color=TEXT, halign='center', valign='middle')
+            root.add_widget(self.voice_status)
+            root.add_widget(self.button('Speak to Izzy', self.start_voice_input, True))
+            toggle_text = 'Voice replies: ON' if self.voice_replies else 'Voice replies: OFF'
+            root.add_widget(self.button(toggle_text, self.toggle_voice_replies))
+            root.add_widget(Label(
+                text='This version uses tap-to-talk. A hands-free wake phrase is a separate upgrade.',
+                color=MUTED, halign='center'))
             self.page_area.add_widget(root)
+
+    def toggle_voice_replies(self):
+        self.voice_replies = not self.voice_replies
+        self.show_page('voice')
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -273,7 +416,9 @@ class IzzyApp(App):
             if fact:
                 self.data['memories'].append(fact)
                 self.save()
-                self.append_chat('Izzy', 'I saved that in my memory on this phone.')
+                reply = 'I saved that in my memory on this phone.'
+                self.append_chat('Izzy', reply)
+                self.speak_reply(reply)
             else:
                 self.append_chat('Izzy', 'Tell me what you want me to remember.')
             return
@@ -311,6 +456,7 @@ class IzzyApp(App):
         else:
             self.chat_history.append({'role': 'assistant', 'content': answer})
             self.append_chat('Izzy', answer)
+            self.speak_reply(answer)
 
     def calculator(self):
         self.ask('Calculator', 'Example: sqrt(81) + 5 * 2',
@@ -384,7 +530,8 @@ class IzzyApp(App):
             'Chat uses your local Qwen model while llama-server is running in Termux at 127.0.0.1:8080. '
             'Use remember: followed by a fact to save it. Memory is stored on this phone. '
             'Tools include calculator, unit conversion, notes, tasks, simple offline translation and password generation. '
-            'Voice, online AI and device controls are not enabled in this build.')
+            'Voice input uses Android speech recognition and spoken replies use Android text-to-speech. '
+            'Tap-to-talk is available; hands-free wake phrase, camera vision, online AI and device controls are separate upgrades.')
 
 
 if __name__ == '__main__':

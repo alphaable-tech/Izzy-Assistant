@@ -1,4 +1,3 @@
-
 [app]
 
 title = Izzy
@@ -18,7 +17,7 @@ orientation = portrait
 
 fullscreen = 0
 
-android.permissions = INTERNET
+android.permissions = INTERNET,RECORD_AUDIO
 
 android.api = 36
 
