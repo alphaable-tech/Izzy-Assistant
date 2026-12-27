@@ -41,9 +41,9 @@ if ANDROID_VOICE:
             self.app = app
 
 
-@java_method('(I)V') 
-def onInit(self, status):
-     Clock.schedule_once(lambda dt: self.app._tts_initialized(status), 0)
+        @java_method('(I)V')
+        def onInit(self, status):
+            Clock.schedule_once(lambda dt: self.app._tts_initialized(status), 0)
 
 
 BG = (0.035, 0.045, 0.085, 1)
@@ -536,5 +536,4 @@ class IzzyApp(App):
 
 
 if __name__ == '__main__':
-    IzzyApp().run()ain__':
-    IzzyApp().run()
+        IzzyApp().run()
