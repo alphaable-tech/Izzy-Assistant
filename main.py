@@ -1,4 +1,4 @@
-import ast
+if __name__ == '__mimport ast'
 import hashlib
 import json
 import math
@@ -40,9 +40,11 @@ if ANDROID_VOICE:
             super().__init__()
             self.app = app
 
-@java_method('(I)V')
-        def onInit(self, status):
-            Clock.schedule_once(lambda dt: self.app._tts_initialized(status), 0)
+
+@java_method('(I)V') 
+def onInit(self, status):
+     Clock.schedule_once(lambda dt: self.app._tts_initialized(status), 0)
+
 
 BG = (0.035, 0.045, 0.085, 1)
 PANEL = (0.075, 0.09, 0.15, 1)
@@ -82,7 +84,6 @@ class IzzyApp(App):
     def on_start(self):
         if ANDROID_VOICE:
             try:
-                # Bind on the UI thread as required by python-for-android.
                 android_bind(on_activity_result=self.on_activity_result)
                 self._init_android_tts()
             except Exception as exc:
@@ -535,4 +536,5 @@ class IzzyApp(App):
 
 
 if __name__ == '__main__':
+    IzzyApp().run()ain__':
     IzzyApp().run()
