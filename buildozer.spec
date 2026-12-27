@@ -17,7 +17,7 @@ orientation = portrait
 
 fullscreen = 0
 
-android.permissions = INTERNET,RECORD_AUDIO
+android.permissions = INTERNET,RECORD_AUDIO,CAMERA
 
 android.api = 36
 
