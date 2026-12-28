@@ -1,5 +1,7 @@
 import ast
 import base64
+import certifi
+import ssl
 import json
 import math
 import operator
@@ -524,7 +526,7 @@ class IzzyApp(App):
         cfg = self.data.get('settings', {})
         online_error = None
         if cfg.get('online_enabled') and cfg.get('worker_url') and cfg.get('access_token'):
-            try:
+              try:
                 url = cfg['worker_url'].rstrip('/') + '/chat'
                 memory = '\n'.join('- '+str(x) for x in self.data.get('memories', [])[-30:])
                 payload = {
@@ -534,9 +536,14 @@ class IzzyApp(App):
                 }
                 request = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'),
                     headers={'Content-Type':'application/json',
-                             'Authorization':'Bearer '+cfg['access_token']}, method='POST')
-                with urllib.request.urlopen(request, timeout=100) as response:
-                    result = json.loads(response.read().decode('utf-8'))
+                             'Authorization':'Bearer '+cfg['access_token']}, method='POST'
+                with urllib.request.urlopen(
+                     request,
+                     timeout=100,
+                     context=ssl.create_default_context(cafile=certifi.where())
+                ) as response:
+                     result = json.loads(response.read().decode('utf-8'))
+        
                 answer = result.get('reply') or result.get('output_text')
                 if not answer:
                     raise RuntimeError(result.get('error','Online service returned an empty reply.'))
