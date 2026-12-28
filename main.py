@@ -56,8 +56,8 @@ DEFAULT_WORKER = 'https://broad-mode-2bc6izzy-ai-backend.andalaable.workers.dev'
 OPS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
     ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
-    ast.Mod: operator.mod, ast.USub: operator.neg, ast.UAdd: operator.pos
-}FUNCS = {name: getattr(math, name) for name in
+    ast.Mod: operator.mod, ast.USub: operator.neg, ast.UAdd: operator.pos}
+FUNCS = {name: getattr(math, name) for name in
          ('sqrt', 'sin', 'cos', 'tan', 'log', 'log10', 'exp', 'floor', 'ceil')}
 FUNCS.update(abs=abs, round=round)
 
